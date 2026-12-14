@@ -41,8 +41,9 @@ from starlette.datastructures import UploadFile
 
 from . import auth, security, tokens
 from .history import burn_owned, clear_owned, list_shares, status_items
-from .analyze import KIND_BINARY, KIND_IMAGE, KIND_LABELS, analyze, normalize, render_html
+from .analyze import KIND_BINARY, KIND_IMAGE, KIND_LABELS, normalize, render_html
 from .config import Settings
+from .detect import analyze_isolated
 from .ratelimit import SlidingWindow
 from .service import FilePayload, Service, ShareError
 
@@ -452,7 +453,7 @@ def inspect(body: InspectBody) -> dict[str, Any]:
     text = normalize(body.text)
     if not text.strip():
         raise ShareError("empty", "内容为空")
-    analysis = analyze(text, filename=body.filename, force=body.force)
+    analysis = analyze_isolated(text, filename=body.filename, force=body.force)
     payload: dict[str, Any] = {
         "detected": analysis.to_dict(),
         "kinds": [
@@ -488,7 +489,8 @@ async def create_share(request: Request, admin: str = Depends(require_admin)) ->
         raw_text = _str_field(form.get("text"))
         if not uploads and not raw_text:
             raise ShareError("no_file", "至少需要一个 file 字段或 text 字段")
-        created = service.create_bundle(
+        created = await asyncio.to_thread(
+            service.create_bundle,
             text=raw_text,
             files=[
                 (
@@ -510,7 +512,8 @@ async def create_share(request: Request, admin: str = Depends(require_admin)) ->
     else:
         raw = await request.json()
         body = CreateTextBody(**raw)
-        created = service.create_text(
+        created = await asyncio.to_thread(
+            service.create_text,
             body.text,
             ttl_hours=body.ttl_hours,
             max_reads=body.max_reads,
@@ -645,7 +648,8 @@ async def create_batch_share(request: Request) -> JSONResponse:
 
     service = get_service(request)
     # 一次 CI 上传同样只产生一条分享：多个文件共享一个链接、一个提取码。
-    item = service.create_bundle(
+    item = await asyncio.to_thread(
+        service.create_bundle,
         files=[
             (
                 upload.filename or "download.bin",
@@ -931,7 +935,7 @@ def share_render(
 
     text = normalize(payload or "")
     detected = view["detected"]
-    analysis = analyze(text, force=detected.get("kind"))
+    analysis = analyze_isolated(text, force=detected.get("kind"))
     if detected.get("language") and analysis.kind == "code":
         analysis.language = detected["language"]
     return JSONResponse(

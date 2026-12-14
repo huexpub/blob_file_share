@@ -1583,6 +1583,15 @@ html[data-theme='light'] .hl .nn {
   overflow-wrap: anywhere;
 }
 
+.url-tag {
+  color: var(--wk-muted-2);
+  font-size: 0.9em;
+}
+
+.url-commented a {
+  color: var(--wk-muted);
+}
+
 @media (max-width: 720px) {
   .capture-input {
     min-height: 28vh;

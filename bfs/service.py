@@ -30,9 +30,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from . import security
-from .analyze import KIND_LABELS, TEXT_SNIFF_BYTES, analyze, analyze_file
+from .analyze import KIND_LABELS, TEXT_SNIFF_BYTES
 from .config import Settings
 from .db import init_db, session, transaction
+from .detect import analyze_file_isolated, analyze_isolated
 
 TEXT_HEAD_BYTES = TEXT_SNIFF_BYTES
 
@@ -318,7 +319,7 @@ class Service:
         share_id = self._new_id()
         token = security.new_manage_token()
 
-        analysis = analyze(body, force=kind) if body.strip() else None
+        analysis = analyze_isolated(body, force=kind) if body.strip() else None
         markdown = bool(analysis and analysis.kind == "markdown")
 
         written: list[Path] = []
@@ -478,7 +479,7 @@ class Service:
         if size == 0:
             raise ShareError("empty", "文件是空的")
 
-        analysis = analyze_file(bytes(head), file_name, content_type)
+        analysis = analyze_file_isolated(bytes(head), file_name, content_type)
         return {
             "size": size,
             "sha256": sha.hexdigest(),

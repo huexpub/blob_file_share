@@ -61,6 +61,12 @@ MD = """# 标题
 **重点**
 """
 
+URL_LIST = """https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox.json #hebijunge
+#https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json #hebijunge
+https://zoe.im/tvbox/tvbox.json #zoe.im
+http://124.71.19.220/c/1
+"""
+
 
 @pytest.mark.parametrize(
     "name,text,expected",
@@ -85,6 +91,23 @@ def test_code_language_detection():
     assert detect_language(PYTHON) == "python"
     assert detect_language("#!/bin/bash\nexport A=1\nfor f in *.bin; do echo $f; done") == "bash"
     assert detect_language("module top(input clk);\n`timescale 1ns/1ps\nwire a;\nreg b;\nendmodule") == "verilog"
+    assert detect_language("all: build test\n\tcc -o app app.c\n") == "make"
+
+
+def test_url_list_with_tags_is_not_code():
+    """带 `#tag` 尾注的链接清单不能被当成代码。
+
+    回归：Makefile 规则正则曾写成 `(?:[\\w./%-]+\\s*)*`，URL 里的 `https:`
+    会触发指数级回溯，一行链接就能把进程卡死。
+    """
+    analysis = analyze(URL_LIST)
+    assert analysis.kind == "urls"
+    html = render_html(URL_LIST, analysis)
+    assert 'href="https://zoe.im/tvbox/tvbox.json"' in html
+    assert "#zoe.im" in html
+    # 被 `#` 注释掉的源保留注释标记，不冒充正常链接
+    assert 'class="url-commented"' in html
+    assert 'href="https://raw.githubusercontent.com/hebijunge/tvbox-config/main/tvbox_recommended.json"' in html
 
 
 def test_chinese_commas_are_not_csv():

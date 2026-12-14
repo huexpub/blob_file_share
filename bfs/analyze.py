@@ -8,6 +8,9 @@
 所以：一个纯函数 ``analyze(text, filename) -> Analysis``，一个 ``render_html``。
 两者都不碰数据库、不依赖请求上下文，测试起来很直接。
 
+生产代码不要直接调 ``analyze``：它跑在请求进程里，一条坏正则就能把服务卡死。
+走 ``detect.analyze_isolated``（子进程 + 超时 + 纯文本兜底）。
+
 判断方式是**打分而不是命中即返回**：一段日志里常有 ``#`` 注释、一段代码里常有
 ``ERROR`` 字样，谁先命中谁就赢会给出很蠢的结果。每个形态给出信号和分数，
 取最高分；分数接近时按「更具体的形态优先」排序（diff > stacktrace > table > ...）。
@@ -112,7 +115,8 @@ _MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+\S")
 _MARKDOWN_FENCE = re.compile(r"^(?:```|~~~)")
 _MARKDOWN_LIST = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
 _MARKDOWN_TABLE_SEP = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
-_URL_LINE = re.compile(r"^\s*https?://\S+\s*$")
+#: 一行一个链接；允许 `#tag` 尾注，也允许整行被 `#` 注释掉（tvbox 配置那种清单）
+_URL_LINE = re.compile(r"^\s*(#?)(https?://\S+)(?:\s+#(\S*))?\s*$")
 _STACK_PY = re.compile(r"^Traceback \(most recent call last\):")
 _STACK_JAVA = re.compile(r"^\s+at [\w.$]+\([\w.]+:\d+\)")
 _STACK_JS = re.compile(r"^\s+at .+ \(.+:\d+:\d+\)")
@@ -658,7 +662,9 @@ _PATTERNS: list[tuple[str, list[tuple[re.Pattern[str], float]]]] = [
         (re.compile(r"^\s*(?:RUN|COPY|CMD|ENTRYPOINT|WORKDIR|ENV)\s+", re.MULTILINE), 1.5),
     ]),
     ("make", [
-        (re.compile(r"^[\w./%-]+:\s*(?:[\w./%-]+\s*)*$", re.MULTILINE), 1),
+        # 不能写成 `(?:[\w./%-]+\s*)*`：`\s*` 可空，URL 里的 `https:` 会让
+        # 嵌套量词指数级回溯（`https://...` 一行就能把进程卡死）。
+        (re.compile(r"^[\w./%-]+:[ \t]*[\w./%-]*(?:[ \t]+[\w./%-]+)*[ \t]*$", re.MULTILINE), 1),
         (re.compile(r"^\t[^\s]", re.MULTILINE), 2),
     ]),
     ("yaml", [
@@ -1074,10 +1080,16 @@ def _render_stacktrace(text: str) -> str:
 def _render_urls(text: str) -> str:
     items = []
     for raw in _non_empty(_lines(text)):
-        url = raw.strip()
+        match = _URL_LINE.match(raw)
+        if match is None:
+            continue
+        commented, url, tag = match.group(1), match.group(2), match.group(3)
+        suffix = f' <span class="url-tag">#{html.escape(tag)}</span>' if tag else ""
+        prefix = '<span class="url-tag">#</span>' if commented else ""
+        css = ' class="url-commented"' if commented else ""
         items.append(
-            f'<li><a href="{html.escape(url, quote=True)}" rel="noreferrer noopener" '
-            f'target="_blank">{html.escape(url)}</a></li>'
+            f'<li{css}>{prefix}<a href="{html.escape(url, quote=True)}" '
+            f'rel="noreferrer noopener" target="_blank">{html.escape(url)}</a>{suffix}</li>'
         )
     return '<ul class="url-list">' + "".join(items) + "</ul>"
 
@@ -1096,10 +1108,11 @@ def _render_markdown(text: str) -> str:
 TEXT_SNIFF_BYTES = 256 * 1024
 
 
-def analyze_file(
-    head: bytes, filename: str | None, content_type: str | None
-) -> Analysis | None:
-    """给上传的文件做识别：是文本就返回分析结果，二进制返回 None。"""
+def decode_text(head: bytes, content_type: str | None) -> str | None:
+    """把文件头解码成文本；二进制返回 None。
+
+    只做「是不是文本」的判断，不跑识别 —— 识别在子进程里做（见 ``detect``）。
+    """
     if not head:
         return None
     is_text_type = bool(content_type and content_type.startswith("text/"))
@@ -1108,12 +1121,20 @@ def analyze_file(
         if b"\x00" in head[:4096]:
             return None
     try:
-        decoded = head.decode("utf-8")
+        return head.decode("utf-8")
     except UnicodeDecodeError:
         if is_text_type:
-            decoded = head.decode("latin-1")
-        else:
-            return None
+            return head.decode("latin-1")
+        return None
+
+
+def analyze_file(
+    head: bytes, filename: str | None, content_type: str | None
+) -> Analysis | None:
+    """给上传的文件做识别：是文本就返回分析结果，二进制返回 None。"""
+    decoded = decode_text(head, content_type)
+    if decoded is None:
+        return None
     return analyze(decoded, filename)
 
 
@@ -1125,6 +1146,7 @@ __all__ = [
     "LANGUAGE_LABELS",
     "analyze",
     "analyze_file",
+    "decode_text",
     "detect_language",
     "highlight_code",
     "normalize",
