@@ -1,0 +1,37 @@
+name: Apply Go Rewrite
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Apply Go rewrite
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/bfs_extract
+          base64 -d go_rewrite.b64.txt | tar -xz -C /tmp/bfs_extract
+          SRC="/tmp/bfs_extract/go_repo"
+          test -f "$SRC/cmd/bfs/main.go"
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          shopt -s dotglob
+          for item in "$SRC"/*; do
+            base="$(basename "$item")"
+            if [ "$base" = ".git" ] || [ "$base" = ".github" ]; then
+              continue
+            fi
+            cp -a "$item" .
+          done
+          go test -race ./...
+          git config user.name "Huex"
+          git config user.email "huex@users.noreply.github.com"
+          git add -A
+          git commit -m "Rewrite BFS service in Go with OpenAPI 3.0 support"
+          git push origin main
