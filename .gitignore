@@ -1,30 +1,17 @@
-﻿# Python
-.venv/
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-.build/
-.pytest_cache/
+# Binaries
+/bfs
+/bfs.exe
+*.exe
+*.out
+*.test
 
-# 运行时数据（sqlite / blobs / secret.key）
-data/
-.admintest/
-.smoketest/
-_smoke/
-.dbg*/
-.e2e*/
-.ui/
-.ft/
-.m1/
-.m2/
-.x/
-.probe/
-.logtest/
-.chk*/
+# Local data & env
+/data/
+.env
+.env.local
 
-
-# 部署密钥
-/.env
-/.env.local
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
